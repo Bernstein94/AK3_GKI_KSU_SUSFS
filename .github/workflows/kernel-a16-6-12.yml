@@ -84,6 +84,11 @@ on:
         required: true
         type: boolean
         default: false
+      use_nethunter:
+        description: "启用 NetHunter 支持（USB 串口 / 蓝牙 HCI / SDR / Wi-Fi 模块）"
+        required: false
+        type: boolean
+        default: false
       use_rekernel:
         description: "启用 Re-Kernel 驱动"
         required: false
@@ -139,6 +144,10 @@ on:
         type: boolean
       use_net_enhance:
         required: true
+        type: boolean
+        default: false
+      use_nethunter:
+        required: false
         type: boolean
         default: false
       use_kpm:
@@ -254,6 +263,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm || false }}
       use_rekernel: ${{ inputs.use_rekernel || false }}
       use_nomount: ${{ inputs.use_nomount || false }}
@@ -280,6 +290,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_kpm: ${{ inputs.use_kpm }}
       cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}

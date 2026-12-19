@@ -103,6 +103,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_nethunter:
+        description: "启用 NetHunter 支持（USB 串口 / 蓝牙 HCI / SDR / Wi-Fi 模块）"
+        required: false
+        type: boolean
+        default: false
       enable_susfs:
         required: true
         type: boolean
@@ -2115,6 +2120,19 @@ jobs:
 
           [ -f ./common/build.config.gki ] && sed -i 's/check_defconfig//' ./common/build.config.gki
 
+      - name: 配置 NetHunter 内核选项
+        if: inputs.use_nethunter
+        working-directory: ${{ env.KERNEL_ROOT }}/common
+        run: |
+          set -euo pipefail
+          echo "::group::应用 NetHunter 内核配置..."
+          # 内置 (=y) 选项追加到 defconfig
+          bash "${GITHUB_WORKSPACE}/scripts/nethunter/apply_nethunter_config.sh" \
+            "$DEFCONFIG" \
+            "${{ inputs.kernel_version }}"
+          echo "NET_HUNTER_STATUS=开启" >> "$GITHUB_ENV"
+          echo "::endgroup::"
+
       - name: 添加 SUSFS 配置
         if: inputs.enable_susfs
         run: |
@@ -2434,13 +2452,16 @@ jobs:
               cd "$KERNEL_ROOT"
 
               if [ -f ./common/build.config.gki.aarch64 ]; then
-                sed -i 's/BUILD_SYSTEM_DLKM=1/BUILD_SYSTEM_DLKM=0/' ./common/build.config.gki.aarch64
+                sed -i 's/BUILD_SYSTEM_DLKM=0/BUILD_SYSTEM_DLKM=1/' ./common/build.config.gki.aarch64 2>/dev/null || true
                 sed -i '/MODULES_ORDER=android\/gki_aarch64_modules/d' ./common/build.config.gki.aarch64
                 sed -i '/KMI_SYMBOL_LIST_STRICT_MODE/d' ./common/build.config.gki.aarch64
               fi
 
               if [ -f "build/build.sh" ]; then
                 LTO=thin BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh CC="/usr/bin/ccache clang" || exit 1
+                # Explicitly build kernel modules (.ko files) - build/build.sh may not run make modules
+                # even with BUILD_SYSTEM_DLKM=1, so we force it here.
+                make modules CC="/usr/bin/ccache clang" || true
                 strings "out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/dist/Image" | grep 'Linux version'
               else
                 # 提取 gki_defconfig 修改到 fragment，避免 bazel trim 检查失败
@@ -2475,6 +2496,135 @@ jobs:
               echo "退出码: $BUILD_STATUS"
             } >> "$LOG_FILE"
             exit "$BUILD_STATUS"
+
+      - name: 下载 NetHunter 无线固件
+        if: inputs.use_nethunter && success()
+        env:
+          SOURCE_REPO: nullptr-t-oss/Nethunter-Wireless-Firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOWNLOAD_DIR="/tmp/nethunter-firmware"
+          rm -rf "${DOWNLOAD_DIR}"
+          mkdir -p "${DOWNLOAD_DIR}"
+          # Clone the firmware repo directly (more reliable than gh release download
+          # which fails when no release assets are attached)
+          git clone --depth 1 --branch main \
+            "https://github.com/${SOURCE_REPO}.git" \
+            "${DOWNLOAD_DIR}/repo" 2>/dev/null || {
+            echo "::warning::Could not clone ${SOURCE_REPO}. Skipping firmware download."
+            echo "NETHUNTER_FIRMWARE_SKIPPED=true" >> "$GITHUB_ENV"
+            exit 0
+          }
+          # Copy firmware files (exclude .git and CI files) to download dir
+          # Repo structure: system/etc/firmware/<subdir>/<files>
+          #   system/xbin/hid-keyboard
+          # Module expects:   system/vendor/firmware/<subdir>/<files>
+          #                   system/xbin/hid-keyboard
+          #
+          # Copy ALL firmware subdirectories — firmware blobs are kernel-version
+          # agnostic; they work with any kernel that has the matching driver.
+          # rtl_bt/ is included (Bluetooth firmware used by built-in BT HCI).
+          # rtw88/ is included on both 5.x and 6.x; on 5.x it just sits unused
+          # since CONFIG_RTL8812AU isn't in 5.x Kconfig — harmless.
+          FW_SRC="${DOWNLOAD_DIR}/repo/system/etc/firmware"
+          cp -r "${FW_SRC}" "${DOWNLOAD_DIR}/firmware" 2>/dev/null || true
+          cp -r "${DOWNLOAD_DIR}/repo/system/xbin" "${DOWNLOAD_DIR}/xbin" 2>/dev/null || true
+          rm -rf "${DOWNLOAD_DIR}/repo"
+          echo "FIRMWARE_DIR=${DOWNLOAD_DIR}/firmware" >> "$GITHUB_ENV"
+          echo "XBIN_DIR=${DOWNLOAD_DIR}/xbin" >> "$GITHUB_ENV"
+          echo "NETHUNTER_FIRMWARE_SKIPPED=false" >> "$GITHUB_ENV"
+
+      - name: 打包 NetHunter KernelSU 模块
+        if: inputs.use_nethunter && success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          MOD_DIR="$GITHUB_WORKSPACE/nethunter-module"
+          KO_DIR="$MOD_DIR/modules"
+          FW_DIR="$MOD_DIR/system/vendor/firmware"
+          rm -rf "$KO_DIR" "$FW_DIR"
+          mkdir -p "$KO_DIR" "$FW_DIR"
+
+          # Locate kernel dist output containing built .ko modules
+          if [ "${{ inputs.android_version }}" == "android12" ] || [ "${{ inputs.android_version }}" == "android13" ]; then
+            DIST_DIR="$KERNEL_ROOT/out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/dist"
+          else
+            DIST_DIR="$KERNEL_ROOT/bazel-bin/common/kernel_aarch64/dist"
+          fi
+
+          KO_COUNT=0
+          # Collect .ko files from the ENTIRE kernel root output tree.
+          # This catches .ko files wherever build.sh or bazel places them,
+          # without guessing specific subdirectory paths.
+          KO_SEARCH_DIRS=()
+
+          # Bazel dist output (modules.tar)
+          if [ -f "$DIST_DIR/modules.tar" ]; then
+            mkdir -p /tmp/nethunter-komodules
+            tar -xf "$DIST_DIR/modules.tar" -C /tmp/nethunter-komodules 2>/dev/null || true
+            KO_SEARCH_DIRS+=("/tmp/nethunter-komodules")
+          elif [ -d "$DIST_DIR/modules" ]; then
+            KO_SEARCH_DIRS+=("$DIST_DIR/modules")
+          elif [ -d "$DIST_DIR" ]; then
+            KO_SEARCH_DIRS+=("$DIST_DIR")
+          fi
+
+          # Loose driver output directories
+          for loose_dir in \
+            "$KERNEL_ROOT/out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/common/drivers" \
+            "$KERNEL_ROOT/common/drivers" \
+            "$KERNEL_ROOT/bazel-bin/common/drivers"; do
+            if [ -d "$loose_dir" ]; then
+              KO_SEARCH_DIRS+=("$loose_dir")
+            fi
+          done
+
+          # Entire output tree as fallback
+          OUT_TREE="$KERNEL_ROOT/out/${{ inputs.android_version }}-${{ inputs.kernel_version }}"
+          if [ -d "$OUT_TREE" ]; then
+            KO_SEARCH_DIRS+=("$OUT_TREE")
+          fi
+
+          # Deduplicate
+          KO_SEARCH_DIRS=($(printf '%s\n' "${KO_SEARCH_DIRS[@]}" | sort -u))
+
+          for search_dir in "${KO_SEARCH_DIRS[@]}"; do
+            if [ -d "$search_dir" ]; then
+              while IFS= read -r -d '' ko; do
+                cp "$ko" "$KO_DIR/"
+                KO_COUNT=$((KO_COUNT + 1))
+              done < <(find "$search_dir" -name '*.ko' -print0 2>/dev/null || true)
+            fi
+          done
+
+          # Final fallback: search entire kernel root for any remaining .ko files
+          if [ "$KO_COUNT" -eq 0 ] && [ -d "$KERNEL_ROOT" ]; then
+            while IFS= read -r -d '' ko; do
+              cp "$ko" "$KO_DIR/"
+              KO_COUNT=$((KO_COUNT + 1))
+            done < <(find "$KERNEL_ROOT" -name '*.ko' -not -path '*/.git/*' -print0 2>/dev/null || true)
+          fi
+          echo "Collected $KO_COUNT kernel modules"
+
+          # Copy firmware blobs if download succeeded
+          if [ -n "${FIRMWARE_DIR:-}" ] && [ -d "$FIRMWARE_DIR" ]; then
+            cp -r "$FIRMWARE_DIR"/* "$FW_DIR/" 2>/dev/null || true
+            echo "Firmware copied from $FIRMWARE_DIR"
+          fi
+
+          # Copy xbin binaries (e.g. hid-keyboard) from firmware repo
+          if [ -n "${XBIN_DIR:-}" ] && [ -d "$XBIN_DIR" ]; then
+            XBIN_DST="$MOD_DIR/system/xbin"
+            mkdir -p "$XBIN_DST"
+            cp -r "$XBIN_DIR"/* "$XBIN_DST/" 2>/dev/null || true
+            echo "Xbin binaries copied from $XBIN_DIR"
+          fi
+
+          # Package module zip
+          cd "$MOD_DIR"
+          zip -r "../Nethunter-ksu.zip" ./*
+          echo "NETHUNTER_MODULE_ZIP=$GITHUB_WORKSPACE/Nethunter-ksu.zip" >> "$GITHUB_ENV"
 
       - name: 整理编译失败日志
         if: ${{ always() && steps.compile_kernel.outcome == 'failure' }}
@@ -2647,4 +2797,12 @@ jobs:
           name: ${{ inputs.ksu_variant }}_kernel-${{ env.CONFIG }}-Rejects
           path: patch-rejects/
           if-no-files-found: ignore
+          compression-level: 9
+
+      - name: 上传 NetHunter 模块
+        if: inputs.use_nethunter && env.NETHUNTER_MODULE_ZIP != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.AK3_NAME }}-Nethunter-ksu
+          path: Nethunter-ksu.zip
           compression-level: 9

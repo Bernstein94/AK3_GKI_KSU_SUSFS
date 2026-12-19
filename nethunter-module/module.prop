@@ -1,0 +1,7 @@
+id=nethunter
+name=NetHunter Support
+version=v1.0
+versionCode=1
+author=nullptr & Nethunter Contributors, Bernstein94
+description=NetHunter kernel modules and wireless firmware support. Loads Realtek/Ralink/Atheros/MediaTek Wi-Fi drivers (.ko) and provides firmware for external Wi-Fi adapters over OTG. Requires a kernel built with the matching Wi-Fi driver configs as modules (=m). Does not touch the vendor wireless stack.
+banner=banner.png

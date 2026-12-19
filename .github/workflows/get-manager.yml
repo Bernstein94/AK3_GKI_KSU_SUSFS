@@ -53,6 +53,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_nethunter:
+        description: "启用 NetHunter 支持（USB 串口 / 蓝牙 HCI / SDR / Wi-Fi 模块）"
+        required: false
+        type: boolean
+        default: false
       skip_incompatible:
         required: false
         type: boolean
@@ -978,6 +983,7 @@ jobs:
             echo "| 网络增强 | $(flag "${{ inputs.use_net_enhance }}") |"
             echo "| Re-Kernel 驱动 | $(flag "${{ inputs.use_rekernel }}") |"
             echo "| KPM | $KPM_ROW |"
+            echo "| NetHunter 支持 | $(flag "${{ inputs.use_nethunter }}") |"
             echo "| NoMount 元模块 | $(flag "${{ inputs.use_nomount }}") |"
             echo "| USB-Arsenal | ✅ 启用 |"
             echo "| \`CVE-2026-43499\` 修复 | $(flag "${{ inputs.cve_2026_43499_patch }}") |"

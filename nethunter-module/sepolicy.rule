@@ -1,0 +1,4 @@
+# KernelSU module sepolicy rules
+# Allow loading kernel modules and accessing firmware
+module init load_kernel_modules
+module system load_kernel_modules

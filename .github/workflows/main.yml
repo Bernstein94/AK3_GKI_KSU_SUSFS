@@ -109,6 +109,10 @@ on:
         description: "启用 网络增强 (BBRv3 + IPSet + Qdisc + CIFS)"
         type: boolean
         default: false
+      use_nethunter:
+        description: "启用 NetHunter 支持（USB 串口 / 蓝牙 HCI / SDR / Wi-Fi 模块）"
+        type: boolean
+        default: false
       use_rekernel:
         description: "启用 Re-Kernel 驱动"
         type: boolean
@@ -184,6 +188,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_kpm: ${{ inputs.use_kpm }}
       cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
@@ -214,6 +219,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -245,6 +251,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -276,6 +283,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -307,6 +315,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -338,6 +347,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -369,6 +379,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -400,6 +411,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -431,6 +443,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_nethunter: ${{ inputs.use_nethunter }}
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
@@ -634,6 +647,7 @@ jobs:
 
           # 网络增强 (BBRv3 / IPSet / Qdisc / CIFS)
           echo "NET_ENHANCE_STATUS=${{ inputs.use_net_enhance && '开启' || '未开启' }}" >> $GITHUB_ENV
+          echo "NET_HUNTER_STATUS=${{ inputs.use_nethunter && '开启' || '未开启' }}" >> $GITHUB_ENV
 
           # Hook 类型
           echo "HOOK_TYPE=SUSFS Inline Hooks" >> $GITHUB_ENV
@@ -863,6 +877,7 @@ jobs:
           | ZRAM / LZ4KD | $LZ4_STATUS |
           | BBG 基带保护 | $BBG_STATUS |
           | 网络增强 (BBRv3 / IPSet / Qdisc / CIFS) | $NET_ENHANCE_STATUS |
+          | NetHunter 支持 | $NET_HUNTER_STATUS |
           | Re-Kernel 驱动 | $REKERNEL_STATUS |
           | NoMount 挂载元模块 | $NOMOUNT_STATUS |
           | KPM | $KPM_STATUS |
@@ -879,6 +894,7 @@ jobs:
           | \`*.apk\` | Root 管理器 |
           | \`susfs-*.zip\` | SUSFS 配套模块 |
           | \`nomount-*.zip\` | NoMount 配套元模块 |
+          | \`*-Nethunter-ksu.zip\` | NetHunter 内核模块与无线固件（KernelSU 模块格式） |
 
           > [!IMPORTANT]
           > 刷入前请备份原厂 Boot 镜像。
