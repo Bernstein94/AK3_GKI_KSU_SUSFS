@@ -89,6 +89,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_performance_patches:
+        description: "启用 性能补丁（供应商补丁，无需外部依赖）"
+        required: false
+        type: boolean
+        default: false
       cve_2026_43499_patch:
         required: false
         type: boolean
@@ -1072,6 +1077,41 @@ jobs:
           enable_config_if_defined CONFIG_NETFILTER_XT_TARGET_REJECT
           enable_config_if_defined CONFIG_IP_NF_TARGET_REJECT
 
+          # --- Below configs are optional but recommended ---
+
+          # Fix for docker unsafe procfs error
+          enable_config_if_defined CONFIG_USER_NS
+
+          # IPv6 in NAT mode (NAT66)
+          enable_config_if_defined CONFIG_IP6_NF_NAT
+          enable_config_if_defined CONFIG_IP6_NF_TARGET_MASQUERADE
+
+          # Macvlan mode (--net=macvlan). kABI-safe: on a 5.15 GKI tree it changed none
+          # of the 8423 exported symbols, and the driver is self-contained
+          enable_config_if_defined CONFIG_MACVLAN
+
+          # Enable xattr, posix acl support on tmpfs
+          # For NixOS support
+          enable_config_if_defined CONFIG_TMPFS_POSIX_ACL
+          enable_config_if_defined CONFIG_TMPFS_XATTR
+
+          # Binfmt support
+          enable_config_if_defined CONFIG_BINFMT_MISC
+          enable_config_if_defined CONFIG_BINFMT_SCRIPT
+          enable_config_if_defined CONFIG_BINFMT_ELF
+
+          # Overlay filesystem
+          enable_config_if_defined CONFIG_OVERLAY_FS
+
+          # 压力停滞信息 (PSI) - 内存/CPU/IO 压力监控，4.20+ 可用
+          enable_config_if_defined CONFIG_PSI
+
+          # 多代 LRU (MGLRU) - 内存回收优化，5.17+ 可用，5.10/5.15 会自动跳过
+          # 正确的 Kconfig 符号是 CONFIG_LRU_GEN + CONFIG_LRU_GEN_ENABLED，
+          # 不是 CONFIG_MGLRU（那是旧名称，5.17+ 后改名）
+          enable_config_if_defined CONFIG_LRU_GEN
+          enable_config_if_defined CONFIG_LRU_GEN_ENABLED
+
           echo "Droidspaces 集成完成"
 
           echo "GKI6.6 普通用户联网专用配置 (Droidspaces)"
@@ -1089,12 +1129,10 @@ jobs:
             fi
           }
 
-          if [[ "${{ inputs.android_version }}" == "android15" && "${{ inputs.kernel_version }}" == "6.6" ]]; then
-            # 1. 开启用户命名空间（必须）
-            # enable_config_if_defined CONFIG_USER_NS
-            # 2. 关闭安卓严格网络控制（必须）
-            disable_config CONFIG_ANDROID_PARANOID_NETWORK
-          fi
+          # 关闭安卓严格网络控制（必须 - 所有内核版本）
+          # Droidspaces 容器内非特权用户需要创建网络套接字，PARANOID_NETWORK 会阻止
+          # 未特权用户访问网络，导致容器网络失效，因此必须禁用。
+          disable_config CONFIG_ANDROID_PARANOID_NETWORK
 
       - name: 注入 NTSync 内核配置
         if: inputs.droidspaces != 'off' && inputs.droidspaces_ntsync
@@ -1304,6 +1342,167 @@ jobs:
             && ! grep -q 'ignore_init' fs/unicode/mkutf8data.c; then
             echo "fs/unicode .rej 为已应用同款修改产生的预期冲突，剔除（构建未受影响）"
             rm -f fs/unicode/*.rej
+          fi
+
+      - name: 应用 USB-Arsenal 补丁和配置
+        working-directory: ${{ env.KERNEL_ROOT }}/common
+        run: |
+          # USB-Arsenal: ravindu644/USB-Arsenal kernel patches + gadget/NAT config.
+          # Maps kernel version to patch directory; prefers local overrides under
+          # .github/patches/usb-arsenal/{android}-{kernel}, falls back to cloning
+          # upstream. Patches already present in the tree (>=90% of added lines
+          # exist) are skipped via usb_arsenal_already_present.py. Patch failures
+          # are warnings, not fatal, unless no patch applies at all.
+          set -euo pipefail
+
+          KERNEL_VERSION="${{ inputs.kernel_version }}"
+          ANDROID_VERSION="${{ inputs.android_version }}"
+          USB_ARSENAL_ROOT="$GITHUB_WORKSPACE/.github/patches/usb-arsenal"
+          LOCAL_PATCH_DIR="$USB_ARSENAL_ROOT/${ANDROID_VERSION}-${KERNEL_VERSION}"
+          APPLIED=0
+          SKIPPED=0
+          FAILED=()
+
+          case "$KERNEL_VERSION" in
+            5.10) USB_ARSENAL_DIR="kernel-patches/5.10" ;;
+            5.15|6.1) USB_ARSENAL_DIR="kernel-patches/5.15" ;;
+            6.6) USB_ARSENAL_DIR="kernel-patches/6.6" ;;
+            6.12|6.18) USB_ARSENAL_DIR="kernel-patches/6.12" ;;
+            *)
+              echo "::warning title=USB-Arsenal skipped::Kernel $KERNEL_VERSION has no USB-Arsenal patch directory, skipping"
+              exit 0
+              ;;
+          esac
+
+          if [ -d "$LOCAL_PATCH_DIR" ]; then
+            PATCH_DIR="$LOCAL_PATCH_DIR"
+            echo "Using local USB-Arsenal patches: $PATCH_DIR"
+          else
+            PATCH_DIR="$GITHUB_WORKSPACE/USB-Arsenal/$USB_ARSENAL_DIR"
+            if [ ! -d "$PATCH_DIR" ]; then
+              echo "Cloning USB-Arsenal repo..."
+              rm -rf "$GITHUB_WORKSPACE/USB-Arsenal"
+              if ! git clone --depth=1 https://github.com/ravindu644/USB-Arsenal.git "$GITHUB_WORKSPACE/USB-Arsenal"; then
+                echo "::error title=USB-Arsenal clone failed::Cannot clone ravindu644/USB-Arsenal, skipping USB-Arsenal feature"
+                exit 0
+              fi
+            fi
+            USB_ARSENAL_COMMIT=$(git -C "$GITHUB_WORKSPACE/USB-Arsenal" rev-parse HEAD 2>/dev/null || echo "unknown")
+            echo "USB-Arsenal source commit: $USB_ARSENAL_COMMIT"
+            echo "USBA_COMMIT=$USB_ARSENAL_COMMIT" >> "$GITHUB_ENV"
+          fi
+
+          for p in "$PATCH_DIR"/*.patch; do
+            [ -f "$p" ] || continue
+            name="$(basename "$p" .patch)"
+
+            # Skip if >=90% of added lines already exist in target files
+            if python3 "$GITHUB_WORKSPACE/.github/scripts/usb_arsenal_already_present.py" "$p" 2>/dev/null; then
+              echo "[+] Already present (skipped): $name"
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+
+            if patch -p1 --forward < "$p" 2>/dev/null; then
+              echo "[+] Applied: $name"
+              APPLIED=$((APPLIED + 1))
+            else
+              echo "[!] Skipped: $name (does not apply on this kernel version)"
+              FAILED+=("$name")
+            fi
+          done
+
+          # Write USB gadget/NAT config to defconfig (idempotent: no duplicates)
+          append_usb_config() {
+            local cfg="$1"
+            if ! grep -q "^${cfg}=y" "$DEFCONFIG"; then
+              sed -i "/^# ${cfg} is not set/d" "$DEFCONFIG" 2>/dev/null || true
+              echo "${cfg}=y" >> "$DEFCONFIG"
+            fi
+          }
+
+          append_usb_config CONFIG_USB_CONFIGFS
+          append_usb_config CONFIG_USB_CONFIGFS_MASS_STORAGE
+          append_usb_config CONFIG_USB_CONFIGFS_F_HID
+          append_usb_config CONFIG_USB_CONFIGFS_NCM
+          append_usb_config CONFIG_IP_NF_NAT
+          append_usb_config CONFIG_IP_NF_TARGET_MASQUERADE
+
+          # RNDIS only exists on 5.10, absent from 5.15+
+          if [ "$KERNEL_VERSION" = "5.10" ]; then
+            append_usb_config CONFIG_USB_CONFIGFS_RNDIS
+          fi
+
+          if [ "${#FAILED[@]}" -gt 0 ]; then
+            echo "::warning title=USB-Arsenal partially applied::${#FAILED[@]} patch(es) not applied: ${FAILED[*]}. Gadget config enabled; affected optional support missing."
+          fi
+
+          if [ "$APPLIED" -eq 0 ] && [ "$SKIPPED" -eq 0 ]; then
+            echo "::error title=USB-Arsenal no patch applied::No patch applied to $ANDROID_VERSION-$KERNEL_VERSION; PATCH_DIR mapping may be wrong ($PATCH_DIR)" >&2
+            exit 1
+          fi
+
+          echo "USB-Arsenal: $APPLIED applied, $SKIPPED already present, ${#FAILED[@]} not applicable"
+
+      - name: 应用 性能补丁
+        if: inputs.use_performance_patches
+        working-directory: ${{ env.KERNEL_ROOT }}/common
+        run: |
+          KERNEL_VERSION="${{ inputs.kernel_version }}"
+          MIN_VERSION="5.16"
+          PATCH_DIR="$GITHUB_WORKSPACE/.github/patches/performance"
+          FAILED_PATCHES=""
+
+          apply_patch() {
+            local name="$1"
+            local file="$2"
+            local extra_args="$3"
+            # Dry-run first to verify compatibility without creating .rej files.
+            # Only apply for real if the dry-run passes cleanly.
+            if patch -p1 --forward --dry-run $extra_args < "$PATCH_DIR/$file" >/dev/null 2>&1; then
+              if patch -p1 --forward $extra_args < "$PATCH_DIR/$file" 2>/dev/null; then
+                echo "[+] Applied: $name"
+              else
+                echo "[!] Skipped: $name (apply failed after dry-run passed)"
+                FAILED_PATCHES="$FAILED_PATCHES $name"
+              fi
+            else
+              echo "[!] Skipped: $name (does not apply on this kernel version)"
+              FAILED_PATCHES="$FAILED_PATCHES $name"
+            fi
+          }
+
+          apply_patch "add_limitation_scaling_min_freq" "add_limitation_scaling_min_freq.patch"
+          apply_patch "add_timeout_wakelocks_globally" "add_timeout_wakelocks_globally.patch"
+          apply_patch "adjust_cpu_scan_order" "adjust_cpu_scan_order.patch"
+          apply_patch "avoid_extra_s2idle_wake_attempts" "avoid_extra_s2idle_wake_attempts.patch"
+          apply_patch "clear_page_16bytes_align" "clear_page_16bytes_align.patch"
+          apply_patch "disable_cache_hot_buddy" "disable_cache_hot_buddy.patch"
+          apply_patch "f2fs_enlarge_min_fsync_blocks" "f2fs_enlarge_min_fsync_blocks.patch"
+          apply_patch "f2fs_reduce_congestion" "f2fs_reduce_congestion.patch"
+          apply_patch "file_struct_8bytes_align" "file_struct_8bytes_align.patch"
+          apply_patch "force_tcp_nodelay" "force_tcp_nodelay.patch"
+          apply_patch "increase_ext4_default_commit_age" "increase_ext4_default_commit_age.patch"
+          apply_patch "increase_sk_mem_packets" "increase_sk_mem_packets.patch"
+          apply_patch "int_sqrt" "int_sqrt.patch"
+          apply_patch "mem_opt_prefetch" "mem_opt_prefetch.patch"
+          apply_patch "minimise_wakeup_time" "minimise_wakeup_time.patch"
+          apply_patch "mm-vmscan-force-MGLRU-fully-enabled-by-default" "mm-vmscan-force-MGLRU-fully-enabled-by-default.patch"
+          apply_patch "optimise_memcmp" "optimise_memcmp.patch"
+          apply_patch "optimized_mem_operations" "optimized_mem_operations.patch"
+          apply_patch "re_write_limitation_scaling_min_freq" "re_write_limitation_scaling_min_freq.patch"
+          apply_patch "reduce_cache_pressure" "reduce_cache_pressure.patch"
+          apply_patch "reduce_freeze_timeout" "reduce_freeze_timeout.patch"
+          apply_patch "reduce_gc_thread_sleep_time" "reduce_gc_thread_sleep_time.patch"
+          apply_patch "reduce_pci_pme_wakeups" "reduce_pci_pme_wakeups.patch"
+          apply_patch "silence_irq_cpu_logspam" "silence_irq_cpu_logspam.patch"
+          apply_patch "silence_system_logspam" "silence_system_logspam.patch"
+          apply_patch "use_unlikely_wrap_cpufreq" "use_unlikely_wrap_cpufreq.patch"
+
+          if [ -n "$FAILED_PATCHES" ]; then
+            echo "[!] Some patches did not apply:$FAILED_PATCHES"
+          else
+            echo "[+] All performance patches applied successfully"
           fi
 
       - name: 配置 ZRAM LZ4 补丁栈
