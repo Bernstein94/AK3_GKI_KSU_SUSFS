@@ -16,7 +16,7 @@ except ImportError:
 
 
 MODULES = {
-    "susfs": ("sidex15/susfs4ksu-module", "ksu_module_susfs"),
+    "susfs": ("rrr333nnn333/BRENE", "BRENE"),
     "nomount": ("maxsteeel/nomount", ""),
 }
 

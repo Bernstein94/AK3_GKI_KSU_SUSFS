@@ -100,6 +100,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_performance_patches:
+        description: "启用 性能补丁（供应商补丁，无需外部依赖）"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       kernelsu_variant:
@@ -139,6 +144,10 @@ on:
         type: boolean
         default: false
       cve_2026_43499_patch:
+        required: false
+        type: boolean
+        default: false
+      use_performance_patches:
         required: false
         type: boolean
         default: false
@@ -257,6 +266,7 @@ jobs:
       use_rekernel: ${{ inputs.use_rekernel || false }}
       use_nomount: ${{ inputs.use_nomount || false }}
       cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
+      use_performance_patches: ${{ inputs.use_performance_patches }}
       supp_op: false
       susfs_refs: ${{ inputs.susfs_refs || needs.get-ksu-manager.outputs.susfsRefs }}
       ksu_mode: ${{ inputs.ksu_mode }}
@@ -280,6 +290,7 @@ jobs:
       use_rekernel: ${{ inputs.use_rekernel }}
       use_kpm: ${{ inputs.use_kpm }}
       cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
+      use_performance_patches: ${{ inputs.use_performance_patches }}
       droidspaces: ${{ inputs.droidspaces || 'off' }}
       droidspaces_ntsync: ${{ contains(inputs.droidspaces, 'NTSync') || inputs.droidspaces_ntsync }}
       artifact_upload_mode: ${{ inputs.artifact_upload_mode }}

@@ -48,6 +48,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_performance_patches:
+        description: "启用 性能补丁（供应商补丁，无需外部依赖）"
+        required: false
+        type: boolean
+        default: false
       droidspaces:
         description: "Droidspaces 槽位（off/678/123/345）"
         required: false
@@ -224,6 +229,12 @@ jobs:
             KPM_ROW="✅ 启用"
           fi
 
+          if [ "${{ inputs.use_performance_patches }}" = "true" ]; then
+            PERF_ROW="✅ 启用"
+          else
+            PERF_ROW="➖ 关闭"
+          fi
+
           VER_ROW="$VERSION"
           [ -n "$VER_ROW" ] || VER_ROW="默认"
           TIME_ROW="$BUILD_TIME"
@@ -251,6 +262,8 @@ jobs:
             echo "| KPM | $KPM_ROW |"
             echo "| NoMount 元模块 | $(flag "${{ inputs.use_nomount }}") |"
             echo "| \`CVE-2026-43499\` 修复 | $(flag "${{ inputs.cve_2026_43499_patch }}") |"
+            echo "| USB-Arsenal | ✅ 启用 |"
+            echo "| PERF-Patches/MGLRU | $PERF_ROW |"
             echo "| 产物上传模式 | ${{ inputs.artifact_upload_mode }} |"
             echo "| 自定义内核版本名 | ${VER_ROW} |"
             echo "| 自定义构建时间 | ${TIME_ROW} |"
